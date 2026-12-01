@@ -1,0 +1,4 @@
+requests>=2.31
+apify-client>=1.7
+easyocr>=1.7
+anthropic>=0.40

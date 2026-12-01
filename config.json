@@ -1,0 +1,25 @@
+{
+  "hashtags": ["tradingpsychology", "entrepreneurmindset", "relatable"],
+  "accounts": [],
+
+  "max_posts_total": 300,
+  "days_back": 7,
+  "views_floors": [100000, 50000, 25000],
+  "min_like_ratio": 0.03,
+  "max_words": 25,
+  "top_n": 10,
+
+  "max_profile_lookups": 80,
+  "max_ocr_images": 150,
+  "claude_model": "claude-haiku-5-5",
+  "timezone": "Europe/London",
+
+  "apify": {
+    "hashtag_actor": "apify/instagram-hashtag-scraper",
+    "reel_actor": "apify/instagram-reel-scraper",
+    "profile_actor": "apify/instagram-profile-scraper",
+    "monthly_credit_usd": 5.0,
+    "est_usd_per_1000": { "hashtag": 2.3, "reel": 2.6, "profile": 2.6 },
+    "run_timeout_secs": 900
+  }
+}

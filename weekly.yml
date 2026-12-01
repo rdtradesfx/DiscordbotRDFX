@@ -1,0 +1,71 @@
+name: Weekly content ideas
+
+on:
+  schedule:
+    # GitHub cron is always UTC. Two entries so it lands on 09:00 UK time all year
+    # (08:00 UTC in summer/BST, 09:00 UTC in winter/GMT). The gate step below skips the wrong one.
+    - cron: "0 8 * * 0"
+    - cron: "0 9 * * 0"
+  workflow_dispatch:   # manual test run: Actions tab -> Run workflow
+
+permissions:
+  contents: write      # needed to commit sent.json back to the repo
+
+concurrency:
+  group: weekly-content-ideas
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Only proceed at 09:00 UK time (manual runs always proceed)
+        id: gate
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$(TZ=Europe/London date +%H)" = "09" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Not 09:00 in the UK right now, skipping this duplicate cron."
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.run == 'true'
+
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.run == 'true'
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install CPU-only PyTorch (much smaller than the default build)
+        if: steps.gate.outputs.run == 'true'
+        run: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Install dependencies
+        if: steps.gate.outputs.run == 'true'
+        run: pip install -r requirements.txt
+
+      - name: Cache easyocr models
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.EasyOCR
+          key: easyocr-models-v1
+
+      - name: Run bot
+        if: steps.gate.outputs.run == 'true'
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python main.py
+
+      - name: Commit sent.json
+        if: steps.gate.outputs.run == 'true' && success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sent.json
+          git diff --staged --quiet || (git commit -m "Update sent.json" && git push)
