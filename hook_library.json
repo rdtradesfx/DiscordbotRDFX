@@ -1,0 +1,66 @@
+{
+  "_note": "Ryan's own best hooks. The bot studies the MECHANICS in 'pattern' and 'why', never the words. Add more hooks here any time (copy an entry); the bot will also refuse to repeat anything in this file.",
+  "hooks": [
+    {
+      "text": "yes bro trading is gambling ecom is dead sales is a scam but 4 years in college to give 8 hours every day to another man with no paid breaks sounds great",
+      "category": "controversial",
+      "pattern": "sarcastic_rebuttal",
+      "why": "Mock-agrees with the lazy objections people throw at entrepreneurs, then lands the punchline on the 'safe' path's hidden cost. Sarcasm lets viewers agree without being lectured.",
+      "share_trigger": "send to the boys who are stuck in a 9-5 argument"
+    },
+    {
+      "text": "everybody plays ball but not everyone is a baller everybody trades but not everyone is a trader.",
+      "category": "motivation",
+      "pattern": "identity_split",
+      "why": "Two parallel clauses with identical shape; the second raises the stakes from doing something to being someone. An instant status line people want to claim.",
+      "share_trigger": "this is me; tag the one who actually is"
+    },
+    {
+      "text": "one day we will look back at these conversations and laugh at how seriously we took becoming millionaires",
+      "category": "relatable",
+      "pattern": "future_nostalgia",
+      "why": "'We' plus a future-looking joke makes the obsessive chase feel shared and self-aware. Warm, funny, quietly ambitious.",
+      "share_trigger": "tag your partner in crime"
+    },
+    {
+      "text": "when im up at 2am stressing about the business but then i remember a year ago they wasnt no business to stress about.",
+      "category": "business",
+      "pattern": "then_vs_now",
+      "why": "A specific painful moment (2am stress) flipped by a time comparison. Turns anxiety into proof of progress, so it feels both relatable and uplifting.",
+      "share_trigger": "send to a fellow founder who needs the reminder"
+    },
+    {
+      "text": "find a loyal friend. rent an office together. don't leave till you hit $1M",
+      "category": "motivation",
+      "pattern": "friend_blueprint",
+      "why": "Three short imperatives ending on a hard number: a plan anyone can picture in five seconds. The loyal friend makes it a tag-a-person post.",
+      "share_trigger": "tag the friend you would do it with"
+    },
+    {
+      "text": "there's no business idea that hasnt crossed my mind this year im even thinking of opening a new country",
+      "category": "funny",
+      "pattern": "absurd_ambition",
+      "why": "Escalating hyperbole delivered deadpan; the last clause is the joke. A funny flex that doubles as ambition signalling.",
+      "share_trigger": "send as a joke to the friend who always has an idea"
+    },
+    {
+      "text": "a good man pays for her bills and doesn't care about her past...  and that man is her father not me or you twin.",
+      "category": "controversial",
+      "pattern": "polarising_callout",
+      "why": "A moral-sounding setup that swerves on the last line and addresses the viewer directly. Polarising enough to start comment arguments; in-group slang signals who it is for.",
+      "share_trigger": "argue in the group chat"
+    },
+    {
+      "text": "when i put 100k in her face and she says \"all that money and youre still a little kid trying to prove himself\"",
+      "category": "relatable",
+      "pattern": "status_reversal_scene",
+      "why": "A mini-scene in 'when I...' form: a big flex answered by a quoted put-down that exposes the real insecurity. Dialogue plus reversal gives a whole story in one line.",
+      "share_trigger": "send because it hits the ego; people quote it"
+    }
+  ],
+  "banned_terms": [
+    "pips", "pip", "fvg", "fair value gap", "prop firm", "prop firms", "broker", "brokers",
+    "order block", "liquidity sweep", "smart money", "signals", "guaranteed", "guarantee",
+    "get rich quick", "passive income"
+  ]
+}
