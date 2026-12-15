@@ -1,8 +1,8 @@
 """Hook knowledge for the content-ideas bot.
 
-- Ryan's hook library and the prompt used to write new hooks
-- De-duplication so no hook is ever repeated (library, previous weeks, this week)
-- Cover-frame reading: on-screen text + layout + category (Claude vision, or easyocr)
+- Ryan's hook library, proven viral examples, and the prompt used to write new hooks
+- De-duplication so no hook is ever repeated (library, examples, previous weeks, this week)
+- Cover-frame reading: on-screen text + layout + topic + niche relevance (Claude vision, or easyocr)
 - Original hook generation with Claude
 """
 from __future__ import annotations
@@ -11,6 +11,7 @@ import base64
 import json
 import os
 import re
+import statistics
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -22,6 +23,18 @@ PROMPT_PATH = ROOT / "hook_prompt.md"
 
 CATEGORIES = ("motivation", "business", "relatable", "funny", "controversial")
 LAYOUTS = ("broll_text", "talking_head", "screen_recording", "meme_image", "other")
+
+# Words that mark a post as being in the money / business / motivation / relatable niche.
+# Only used when Claude vision is not available.
+NICHE_KEYWORDS = [
+    "money", "rich", "broke", "millionaire", "millionaires", "million", "billionaire", "wealth", "wealthy",
+    "salary", "paid", "income", "business", "businesses", "entrepreneur", "ceo", "startup", "founder",
+    "clients", "sales", "agency", "trading", "trader", "traders", "trade", "chart", "candles", "profit",
+    "invest", "investing", "9 to 5", "9-5", "nine to five", "boss", "job", "quit", "locked in",
+    "mindset", "discipline", "success", "successful", "motivation", "goals", "luck", "lucky", "hate you",
+    "haters", "inspiration", "kids", "friend", "friends", "loyal", "office", "laptop", "chatgpt",
+    "grind", "hustle", "work hard", "working hard", "bro", "bros", "pops", "future", "dream", "dreams",
+]
 
 
 def log(msg: str) -> None:
@@ -82,6 +95,17 @@ def parse_json_object(text: str):
         return None
 
 
+def keyword_relevance(text: str) -> int:
+    """Crude niche fit (3 or 8) used only when Claude vision is unavailable."""
+    t = f" {(text or '').lower()} "
+    if "$" in t:
+        return 8
+    for k in NICHE_KEYWORDS:
+        if re.search(rf"(?<![a-z0-9]){re.escape(k)}(?![a-z0-9])", t):
+            return 8
+    return 3
+
+
 # --------------------------------------------------------------------------- similarity
 
 def _tokens(s: str) -> list[str]:
@@ -126,14 +150,17 @@ def load_library() -> dict:
             h = {"text": h}
         if isinstance(h, dict) and squash(h.get("text", "")):
             hooks.append(h)
-    return {"hooks": hooks, "banned_terms": [str(t) for t in data.get("banned_terms", [])]}
+    examples = [e for e in data.get("viral_examples", []) if isinstance(e, dict) and squash(e.get("text", ""))]
+    return {"hooks": hooks, "banned_terms": [str(t) for t in data.get("banned_terms", [])],
+            "viral_examples": examples}
 
 
 class HookBook:
-    """Everything a new hook must NOT repeat: Ryan's library, past weeks, and this week's list."""
+    """Everything a new hook must NOT repeat: Ryan's library, proven examples, past weeks, this week."""
 
     def __init__(self, library: dict, history: list[str]):
         self.known = [("your hook library", h["text"]) for h in library["hooks"]]
+        self.known += [("one of your viral examples", e["text"]) for e in library.get("viral_examples", [])]
         self.known += [("a hook sent in a previous week", t) for t in history]
         self.run: list[tuple[str, str]] = []
 
@@ -149,29 +176,42 @@ class HookBook:
 
 # --------------------------------------------------------------------------- cover-frame reading
 
-class CoverReader:
-    """Reads the cover frame: on-screen text, layout (is it b-roll?) and topic category.
-
-    With ANTHROPIC_API_KEY: one Claude vision call returns all three.
-    Without: easyocr gives the text only, so b-roll/category detection is skipped.
-    """
-
-    VISION_PROMPT = (
-        "This is the cover frame of an Instagram reel. Return ONLY a JSON object with three keys.\n"
+def build_vision_prompt(niche: str, examples: list[dict]) -> str:
+    sample = [e["text"] for e in examples if e.get("likes")][:12]
+    bullets = "\n".join(f'- "{squash(t)}"' for t in sample)
+    return (
+        "This is the cover frame of a short video (Instagram Reel, TikTok or YouTube Short). "
+        "Return ONLY a JSON object with five keys.\n"
         '"text": the text overlaid on the image, exactly as written, in reading order, as one string. '
         "Ignore watermarks, usernames and app buttons. Use an empty string if there is no overlaid text.\n"
         '"layout": one of "broll_text" (cinematic or lifestyle footage with text overlaid and nobody '
         'talking to camera), "talking_head" (a person speaking to camera, with or without subtitles), '
         '"screen_recording", "meme_image" (a static meme, screenshot or photo with a caption), "other".\n'
         '"category": the topic of the text, one of "motivation", "business", "relatable", "funny", '
-        '"controversial", "other".'
-    )
+        '"controversial", "other".\n'
+        '"relevance": an integer 0 to 10 for how well the on-screen text fits this niche: '
+        f"{niche}\n"
+        "Score 8 to 10 when it is clearly in the niche and works as a standalone hook, like the examples below. "
+        "Score 5 to 7 when it is partly related or the hook is weak. Score 0 to 4 when it is off-topic "
+        "(pets, dance, sport, politics, news, random memes with no money or ambition angle, product ads).\n"
+        '"promo": true if the on-screen text is mainly an advert or call to action (for example "comment X to '
+        'join", "link in bio", discount codes), otherwise false.\n'
+        "Examples of on-screen text that fit the niche very well:\n" + bullets)
 
-    def __init__(self, cfg: dict):
+
+class CoverReader:
+    """Reads the cover frame: on-screen text, layout, topic and niche relevance.
+
+    With ANTHROPIC_API_KEY: one Claude vision call returns everything.
+    Without: easyocr gives the text only, so layout, topic and relevance checks fall back to keywords.
+    """
+
+    def __init__(self, cfg: dict, library: dict | None = None):
         self.key = os.getenv("ANTHROPIC_API_KEY", "").strip()
         self.model = cfg["vision_model"]
         self.budget = int(cfg["max_ocr_images"])
         self.require_text = bool(cfg["require_screen_text"])
+        self.prompt = build_vision_prompt(cfg["niche"], (library or {}).get("viral_examples", []))
         self.used = 0
         self._client = None
         self._reader = None
@@ -181,11 +221,16 @@ class CoverReader:
         return "Claude vision" if self.key else "easyocr (text only)"
 
     def ensure(self, p: dict) -> None:
-        """Sets p['hook'], p['hook_source'], p['layout'], p['category'], p['thumb']. Idempotent."""
+        """Sets hook, hook_source, layout, category, relevance, promo, thumb. Idempotent."""
         if p.get("analysed"):
             return
         p["analysed"] = True
-        p.update(thumb=download(p["display_url"]), layout=None, category=None, hook="", hook_source="none")
+        p.update(thumb=None, layout=None, category=None, relevance=None, promo=False,
+                 hook="", hook_source="none")
+        for url in [p["display_url"], *p.get("alt_urls", [])]:
+            p["thumb"] = download(url)
+            if p["thumb"]:
+                break
         text, ran_ok = "", False
         if p["thumb"] and self.used < self.budget:
             self.used += 1
@@ -196,6 +241,11 @@ class CoverReader:
                 category = str(info.get("category", "")).strip().lower()
                 p["layout"] = (layout if layout in LAYOUTS else "other") if layout else None
                 p["category"] = category if category in CATEGORIES else None
+                try:
+                    p["relevance"] = max(0, min(10, int(round(float(info["relevance"])))))
+                except (KeyError, TypeError, ValueError):
+                    p["relevance"] = None
+                p["promo"] = bool(info.get("promo", False))
                 ran_ok = True
             except Exception as e:  # noqa: BLE001
                 log(f"Cover reading failed for {p['id']}: {type(e).__name__}: {str(e)[:120]}")
@@ -220,11 +270,11 @@ class CoverReader:
             import anthropic
             self._client = anthropic.Anthropic(api_key=self.key)
         msg = self._client.messages.create(
-            model=self.model, max_tokens=400,
+            model=self.model, max_tokens=500,
             messages=[{"role": "user", "content": [
                 {"type": "image", "source": {"type": "base64", "media_type": sniff_mime(image),
                                              "data": base64.b64encode(image).decode()}},
-                {"type": "text", "text": self.VISION_PROMPT},
+                {"type": "text", "text": self.prompt},
             ]}])
         data = parse_json_object("".join(getattr(b, "text", "") for b in msg.content))
         if not isinstance(data, dict):
@@ -240,6 +290,26 @@ class CoverReader:
 
 # --------------------------------------------------------------------------- original hook writing
 
+def format_viral_examples(examples: list[dict]) -> str:
+    """The proven examples with their numbers, plus a one-line summary of how sends compare to likes."""
+    ratios, lines = [], []
+    for e in examples:
+        bits = [x for x in (e.get("creator"), e.get("platform")) if x]
+        if e.get("likes"):
+            bits.append(f"{human(e['likes'])} likes")
+        if e.get("shares"):
+            bits.append(f"{human(e['shares'])} sends")
+            if e.get("likes"):
+                ratios.append(e["shares"] / e["likes"])
+        lines.append(f'- "{squash(e["text"])}" ({", ".join(bits)})')
+    summary = ""
+    if ratios:
+        summary = (f"Across these examples, sends ran from {min(ratios) * 100:.0f}% to {max(ratios) * 100:.0f}% of "
+                   f"likes (median {statistics.median(ratios) * 100:.0f}%), while comments were under 1% of likes. "
+                   "Sends are what these hooks are built for.\n")
+    return summary + "\n".join(lines)
+
+
 def build_system_prompt(n: int, library: dict) -> str:
     template = PROMPT_PATH.read_text(encoding="utf-8")
     lines = []
@@ -251,13 +321,14 @@ def build_system_prompt(n: int, library: dict) -> str:
         lines.append(block)
     return (template.replace("{{N}}", str(n))
             .replace("{{LIBRARY}}", "\n".join(lines) or "(none provided)")
+            .replace("{{VIRAL_EXAMPLES}}", format_viral_examples(library.get("viral_examples", [])) or "(none)")
             .replace("{{BANNED_TERMS}}", ", ".join(library["banned_terms"]) or "(none)"))
 
 
 def format_references(posts: list[dict]) -> str:
     lines = []
     for i, p in enumerate(posts, 1):
-        bits = [f"{human(p['views'])} views"]
+        bits = [p.get("platform", ""), f"{human(p['views'])} views"]
         if not p.get("likes_hidden"):
             bits.append(f"{p['like_ratio'] * 100:.1f}% likes")
         if p.get("shares"):
@@ -268,7 +339,7 @@ def format_references(posts: list[dict]) -> str:
             bits.append(f"{p['duration']:.0f}s")
         if p.get("category"):
             bits.append(p["category"])
-        lines.append(f'[{i}] "{p["hook"]}" ({", ".join(bits)})')
+        lines.append(f'[{i}] "{p["hook"]}" ({", ".join(b for b in bits if b)})')
     return "\n".join(lines)
 
 
@@ -286,8 +357,8 @@ def build_user_message(refs: list[dict], recent: list[str], avoid: list[str], n:
 
 
 def generate_hooks(cfg: dict, book: HookBook, references: list[dict], recent: list[str], n: int):
-    """Returns (hooks, note). Every hook is checked against the library, past weeks, this week's
-    scraped hooks and each other, so nothing repeats. Retries once if too many are rejected."""
+    """Returns (hooks, note). Every hook is checked against the library, viral examples, past weeks,
+    this week's scraped hooks and each other, so nothing repeats. Retries once if too many are rejected."""
     key = os.getenv("ANTHROPIC_API_KEY", "").strip()
     if not key:
         return [], "no ANTHROPIC_API_KEY set"
