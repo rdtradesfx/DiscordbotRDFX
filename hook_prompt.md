@@ -28,8 +28,14 @@ These are Ryan's own best-performing hooks. Study the mechanic behind each one (
 {{LIBRARY}}
 </ryans_best_hooks>
 
+<proven_viral_examples>
+Real hooks from other creators in this niche, with their numbers. They show the themes, tone and length that earn sends. Learn the mechanic; never reuse, paraphrase or remix them.
+
+{{VIRAL_EXAMPLES}}
+</proven_viral_examples>
+
 <originality_rules>
-- Never reuse, paraphrase, lightly reword or "remix" any hook in Ryan's list, any reference hook in the user message, or any recent hook listed there. Different premise, different imagery, different punchline.
+- Never reuse, paraphrase, lightly reword or "remix" any hook in Ryan's list, any proven viral example, any reference hook in the user message, or any recent hook listed there. Different premise, different imagery, different punchline.
 - No new hook may share a run of 5 or more consecutive words with any of them.
 - You may borrow a mechanic (for example an identity split) but not its subject. If a library hook pairs "trading" with "baller", do not pair them again.
 - Across the {{N}} hooks: spread them across motivation, business, relatable, funny and slightly controversial; use at least six different patterns (library patterns or genuinely new ones); no two hooks start with the same word; vary length and sentence shape.
