@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Weekly viral Instagram text-on-screen reel finder -> Discord, plus fresh original hooks.
+Weekly viral short-video finder -> Discord, plus fresh original hooks.
 
-Flow: Apify scrape -> filter tiers (best first, then broader) -> follower lookup -> rank
-      -> read cover frames (text, b-roll or not, topic) -> top N to Discord
-      -> write original hooks in Ryan's style (never repeating) -> remember what was sent.
+Sources: Instagram Reels and TikTok (Apify) and YouTube Shorts (free YouTube Data API).
+Flow: scrape -> filter tiers (best first, then broader) -> follower lookup -> rank (outlier + shares)
+      -> read covers (text, topic, niche fit) -> top N to Discord -> write original hooks -> remember.
 
 See README.md for setup.
 """
@@ -24,13 +24,15 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from hooks import (CoverReader, HookBook, generate_hooks, human, load_library, sniff_mime)
+from hooks import (CoverReader, HookBook, generate_hooks, human, keyword_relevance, load_library, sniff_mime)
+from sources import (PLATFORM_ICONS, PLATFORM_LABELS, fetch_youtube, normalize_instagram, normalize_tiktok)
 
 ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = ROOT / "config.json"
 SENT_PATH = ROOT / "sent.json"
 SENT_KEEP = 3000          # how many post IDs to remember
 WEEKS_PER_MONTH = 4.35
+TYPICAL_SEND_TO_LIKE = 0.14   # median sends/likes across Ryan's 17 example reels
 
 # Best-first. A reel is taken from the first tier it qualifies for; later tiers only fill the gaps.
 DEFAULT_TIERS = [
@@ -38,25 +40,58 @@ DEFAULT_TIERS = [
     {"min_views": 50000, "min_like_ratio": 0.03, "days_back": 30, "max_duration": 30},
     {"min_views": 100000, "min_like_ratio": 0.02, "days_back": 60, "max_duration": 30},
     {"min_views": 25000, "min_like_ratio": 0.02, "days_back": 30, "max_duration": 45},
-    {"min_views": 25000, "min_like_ratio": 0.02, "days_back": 90, "max_duration": 60, "broll_only": False},
-    {"min_views": 10000, "min_like_ratio": 0.0, "days_back": 90, "max_duration": 90, "broll_only": False},
+    {"min_views": 25000, "min_like_ratio": 0.02, "days_back": 90, "max_duration": 60},
+    {"min_views": 10000, "min_like_ratio": 0.0, "days_back": 90, "max_duration": 90},
 ]
 
+# Creators from Ryan's example screenshots. Their reels are always scraped.
+SEED_ACCOUNTS = ["dmck_fit", "dariusbujo", "kadinofficialll", "pierceskubbs", "cloud__ventures",
+                 "fletchafade", "j4ckclow", "gardnerburke", "dimitrytrades", "adanxai", "trssxtrades",
+                 "tylerdustymindset", "koltonemond", "phystrades"]
+
 DEFAULTS = {
+    # Instagram
     "hashtags": [],
     "accounts": [],
-    "max_posts_total": 300,
+    "seed_accounts": SEED_ACCOUNTS,
+    "hashtag_posts": 6,
+    "account_posts": 10,
+    # TikTok (Apify)
+    "tiktok": {
+        "enabled": True,
+        "hashtags": ["lockedin", "entrepreneurmindset", "millionairemindset", "sidehustle", "9to5", "tradermindset"],
+        "accounts": [],
+        "seed_accounts": ["marco.gierzinger"],
+        "search_queries": ["locked in business motivation", "relatable entrepreneur life"],
+        "posts_per_source": 10,
+    },
+    # YouTube Shorts (free Data API, needs YOUTUBE_API_KEY)
+    "youtube": {
+        "enabled": True,
+        "queries": ["entrepreneur motivation", "locked in mindset money", "relatable 9 to 5 business owner",
+                    "trading mindset"],
+        "results_per_query": 25,
+        "max_videos": 120,
+        "max_duration": 60,
+        "region": "",
+    },
+    "max_posts_total": 300,          # hard cap on Apify items per run (Instagram + TikTok together)
     "tiers": DEFAULT_TIERS,
-    "broll_only": True,            # skip talking heads / memes / screen recordings (needs ANTHROPIC_API_KEY)
-    "require_screen_text": True,   # skip reels whose cover has no overlaid text
-    "rank_by": "auto",             # auto | outlier | shares
+    "niche": ("money, business, entrepreneurship, trading, motivation and discipline ('locked in'), and "
+              "relatable humour for ambitious people: short punchy statements about success, haters, luck, "
+              "friends, family and the 9-to-5"),
+    "min_relevance": 6,              # 0-10 niche fit needed (Claude vision); keywords are used without a key
+    "broll_only": False,             # True = skip talking heads / memes (needs the Claude key)
+    "require_screen_text": True,     # skip reels whose cover has no overlaid text
+    "rank_by": "blend",              # blend | outlier | shares
+    "auto_creators": 12,             # creators whose reels were picked are scraped again next week
     "max_words": 30,
     "top_n": 10,
-    "fresh_hooks": 10,             # original hooks written per run (needs ANTHROPIC_API_KEY); 0 = off
+    "fresh_hooks": 10,               # original hooks written per run (needs ANTHROPIC_API_KEY); 0 = off
     "hook_max_words": 30,
     "history_keep": 600,
     "max_profile_lookups": 80,
-    "max_ocr_images": 150,
+    "max_ocr_images": 200,
     "vision_model": "claude-haiku-5-5",
     "hook_model": "claude-sonnet-5-5",
     "timezone": "Europe/London",
@@ -64,8 +99,9 @@ DEFAULTS = {
         "hashtag_actor": "apify/instagram-hashtag-scraper",
         "reel_actor": "apify/instagram-reel-scraper",
         "profile_actor": "apify/instagram-profile-scraper",
+        "tiktok_actor": "clockworks/tiktok-scraper",
         "monthly_credit_usd": 5.0,
-        "est_usd_per_1000": {"hashtag": 2.3, "reel": 2.6, "profile": 2.6},
+        "est_usd_per_1000": {"hashtag": 2.3, "reel": 2.6, "profile": 2.6, "tiktok": 1.7},
         "run_timeout_secs": 900,
     },
 }
@@ -96,7 +132,8 @@ def normalise_tiers(raw: list[dict], cfg: dict) -> list[dict]:
 def load_config() -> dict:
     user = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     cfg = {**DEFAULTS, **user}
-    cfg["apify"] = {**DEFAULTS["apify"], **user.get("apify", {})}
+    for key in ("apify", "tiktok", "youtube"):
+        cfg[key] = {**DEFAULTS[key], **user.get(key, {})}
     cfg["apify"]["est_usd_per_1000"] = {
         **DEFAULTS["apify"]["est_usd_per_1000"],
         **user.get("apify", {}).get("est_usd_per_1000", {}),
@@ -105,19 +142,22 @@ def load_config() -> dict:
     return cfg
 
 
-def load_state() -> tuple[list[str], list[str]]:
+def load_state() -> tuple[list[str], list[str], dict]:
     try:
         data = json.loads(SENT_PATH.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
         data = {}
     if isinstance(data, list):
         data = {"sent": data}
-    return [str(x) for x in data.get("sent", [])], [str(x) for x in data.get("hooks", [])]
+    creators = data.get("creators", {})
+    return ([str(x) for x in data.get("sent", [])], [str(x) for x in data.get("hooks", [])],
+            {str(k): int(v) for k, v in creators.items()} if isinstance(creators, dict) else {})
 
 
-def save_state(ids: list[str], hooks: list[str], keep_hooks: int) -> None:
-    SENT_PATH.write_text(json.dumps({"sent": ids[-SENT_KEEP:], "hooks": hooks[-keep_hooks:]},
-                                    indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+def save_state(ids: list[str], hooks: list[str], creators: dict, keep_hooks: int) -> None:
+    SENT_PATH.write_text(json.dumps({"sent": ids[-SENT_KEEP:], "hooks": hooks[-keep_hooks:],
+                                     "creators": creators}, indent=2, ensure_ascii=False) + "\n",
+                         encoding="utf-8")
 
 
 def clean_handle(s: str) -> str:
@@ -131,6 +171,13 @@ def dedupe(seq):
             seen.add(x)
             out.append(x)
     return out
+
+
+def auto_creators(creators: dict, platform: str, exclude: set[str], k: int) -> list[str]:
+    """Creators whose reels were picked in earlier weeks, most successful first."""
+    ranked = sorted(((n, key.split(":", 1)[1]) for key, n in creators.items()
+                     if key.startswith(platform + ":")), reverse=True)
+    return [name for _, name in ranked if name not in exclude][:k]
 
 
 # --------------------------------------------------------------------------- filter tiers
@@ -252,134 +299,95 @@ def apify_run(client, actor_id: str, run_input: dict, label: str, timeout: int,
         return attempt()
 
 
-def parse_ts(v):
-    if not v:
-        return None
-    if isinstance(v, (int, float)):
-        v = v / 1000 if v > 1e11 else v      # tolerate millisecond timestamps
-        return datetime.fromtimestamp(v, tz=timezone.utc)
-    try:
-        d = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+def ingest(raw: list[dict], normalizer, label: str, warnings: list[str]) -> list[dict]:
+    errors = [i for i in raw if isinstance(i, dict) and (i.get("error") or i.get("errorDescription"))]
+    if errors:
+        msg = str(errors[0].get("errorDescription") or errors[0].get("error"))[:150]
+        warnings.append(f"{label} returned {len(errors)} error item(s): {msg}")
+    return [p for p in (normalizer(i) for i in raw if isinstance(i, dict)) if p]
 
 
-def to_int(v) -> int:
-    try:
-        return int(v)
-    except (TypeError, ValueError):
-        return 0
-
-
-def to_float(v):
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        return None
-    return f if f > 0 else None
-
-
-def normalize(item: dict) -> dict | None:
-    pid = str(item.get("shortCode") or item.get("code") or item.get("id") or "").strip()
-    if not pid:
-        return None
-    views = max(to_int(item.get("videoPlayCount")), to_int(item.get("playCount")),
-                to_int(item.get("igPlayCount")), to_int(item.get("videoViewCount")),
-                to_int(item.get("viewsCount")))
-    raw_likes = item.get("likesCount")
-    hidden = raw_likes is None or to_int(raw_likes) < 0
-    likes = 0 if hidden else to_int(raw_likes)
-    shares = max(to_int(item.get("sharesCount")), to_int(item.get("reshareCount")),
-                 to_int(item.get("shareCount")))
-    comments = item.get("commentsCount")
-    is_video = (
-        str(item.get("type", "")).lower() == "video"
-        or str(item.get("productType", "")).lower() in ("clips", "reels")
-        or bool(item.get("videoUrl")) or bool(item.get("isVideo")) or views > 0
-    )
-    owner = (item.get("ownerUsername") or (item.get("owner") or {}).get("username") or "").lower()
-    return {
-        "id": pid,
-        "url": item.get("url") or f"https://www.instagram.com/reel/{pid}/",
-        "caption": item.get("caption") or "",
-        "display_url": item.get("displayUrl") or item.get("thumbnailUrl") or "",
-        "views": views,
-        "likes": likes,
-        "likes_hidden": hidden,
-        "like_ratio": likes / views if views else 0.0,
-        "shares": shares or None,
-        "comments": to_int(comments) if comments is not None and to_int(comments) >= 0 else None,
-        "duration": to_float(item.get("videoDuration") or item.get("duration")),
-        "ts": parse_ts(item.get("timestamp") or item.get("takenAtTimestamp")),
-        "owner": owner,
-        "is_video": is_video,
-        "followers": None,
-        "outlier": None,
-    }
-
-
-def fetch_posts(client, cfg: dict, cost: Cost, since: datetime):
+def fetch_instagram(client, cfg: dict, cost: Cost, since: datetime, accounts: list[str], cap: int):
     a = cfg["apify"]
     hashtags = dedupe([clean_handle(h) for h in cfg["hashtags"]])
-    accounts = dedupe([clean_handle(h) for h in cfg["accounts"]])
-    n_sources = len(hashtags) + len(accounts)
-    if n_sources == 0:
-        raise ValueError("config.json has no hashtags or accounts")
-    per_source = max(1, int(cfg["max_posts_total"]) // n_sources)
-    log(f"Sources: {len(hashtags)} hashtags, {len(accounts)} accounts, up to {per_source} posts each "
-        f"(cap {cfg['max_posts_total']} total)")
+    accounts = dedupe([clean_handle(h) for h in accounts])
+    warnings: list[str] = []
+    if not hashtags and not accounts:
+        return [], warnings
+    want = len(hashtags) * int(cfg["hashtag_posts"]) + len(accounts) * int(cfg["account_posts"])
+    scale = min(1.0, cap / want) if want else 1.0
+    per_h = max(1, int(int(cfg["hashtag_posts"]) * scale))
+    per_a = max(1, int(int(cfg["account_posts"]) * scale))
+    log(f"Instagram: {len(hashtags)} hashtags x {per_h}, {len(accounts)} accounts x {per_a} (cap {cap})")
 
     raw: list[dict] = []
-    warnings: list[str] = []
-
     if hashtags:
         try:
             run, items = apify_run(
                 client, a["hashtag_actor"],
-                {"hashtags": hashtags, "resultsType": "reels", "resultsLimit": per_source},
-                "hashtags", a["run_timeout_secs"], max_items=per_source * len(hashtags))
-            cost.add("hashtags", run, len(items), "hashtag")
+                {"hashtags": hashtags, "resultsType": "reels", "resultsLimit": per_h},
+                "instagram hashtags", a["run_timeout_secs"], max_items=per_h * len(hashtags))
+            cost.add("instagram hashtags", run, len(items), "hashtag")
             raw += items
         except Exception as e:  # noqa: BLE001
-            warnings.append(f"Hashtag scrape failed: {type(e).__name__}: {str(e)[:200]}")
-
+            warnings.append(f"Instagram hashtag scrape failed: {type(e).__name__}: {str(e)[:200]}")
     if accounts:
         try:
             run, items = apify_run(
                 client, a["reel_actor"],
-                {"username": accounts, "resultsLimit": per_source,
+                {"username": accounts, "resultsLimit": per_a,
                  "onlyPostsNewerThan": since.strftime("%Y-%m-%d")},
-                "accounts", a["run_timeout_secs"], max_items=per_source * len(accounts))
-            cost.add("accounts", run, len(items), "reel")
+                "instagram accounts", a["run_timeout_secs"], max_items=per_a * len(accounts))
+            cost.add("instagram accounts", run, len(items), "reel")
             raw += items
         except Exception as e:  # noqa: BLE001
-            warnings.append(f"Account scrape failed: {type(e).__name__}: {str(e)[:200]}")
-
+            warnings.append(f"Instagram account scrape failed: {type(e).__name__}: {str(e)[:200]}")
     if raw:
-        log(f"Sample item fields: {sorted(raw[0].keys())[:45]}")
-    errors = [i for i in raw if i.get("error") or i.get("errorDescription")]
-    if errors:
-        msg = str(errors[0].get("errorDescription") or errors[0].get("error"))[:150]
-        warnings.append(f"Apify returned {len(errors)} error item(s): {msg}")
+        log(f"Instagram sample item fields: {sorted(raw[0].keys())[:45]}")
+    return ingest(raw, normalize_instagram, "Instagram", warnings), warnings
 
-    posts: dict[str, dict] = {}
-    for item in raw:
-        p = normalize(item)
-        if p and p["id"] not in posts:
-            posts[p["id"]] = p
-    no_views = sum(1 for p in posts.values() if p["views"] == 0)
-    if posts and no_views == len(posts):
-        warnings.append("The scraper returned no view counts at all, so nothing can pass a views filter. "
-                        "The Apify actor may have changed its output.")
-    log(f"Scraped {len(raw)} items -> {len(posts)} unique posts ({no_views} without view counts)")
-    return list(posts.values()), warnings
+
+def fetch_tiktok(client, cfg: dict, cost: Cost, accounts: list[str], cap: int):
+    tt, a = cfg["tiktok"], cfg["apify"]
+    warnings: list[str] = []
+    if not tt.get("enabled"):
+        return [], warnings
+    hashtags = dedupe([clean_handle(h) for h in tt["hashtags"]])
+    accounts = dedupe([clean_handle(h) for h in accounts])
+    queries = dedupe([str(q).strip() for q in tt["search_queries"]])
+    n = len(hashtags) + len(accounts) + len(queries)
+    if n == 0 or cap <= 0:
+        return [], warnings
+    per = max(1, min(int(tt["posts_per_source"]), cap // n))
+    log(f"TikTok: {len(hashtags)} hashtags, {len(accounts)} accounts, {len(queries)} searches x {per} (cap {cap})")
+
+    jobs = []
+    if hashtags:
+        jobs.append(("tiktok hashtags", {"hashtags": hashtags, "resultsPerPage": per}, per * len(hashtags)))
+    if accounts:
+        jobs.append(("tiktok accounts", {"profiles": accounts, "resultsPerPage": per, "profileSorting": "popular"},
+                     per * len(accounts)))
+    if queries:
+        jobs.append(("tiktok searches", {"searchQueries": queries, "resultsPerPage": per}, per * len(queries)))
+    raw: list[dict] = []
+    for label, run_input, max_items in jobs:
+        try:
+            run, items = apify_run(client, a["tiktok_actor"], run_input, label, a["run_timeout_secs"],
+                                   max_items=max_items)
+            cost.add(label, run, len(items), "tiktok")
+            raw += items
+        except Exception as e:  # noqa: BLE001
+            warnings.append(f"{label} failed: {type(e).__name__}: {str(e)[:200]}")
+    if raw:
+        log(f"TikTok sample item fields: {sorted(raw[0].keys())[:45]}")
+    return ingest(raw, normalize_tiktok, "TikTok", warnings), warnings
 
 
 def attach_followers(client, cfg: dict, posts: list[dict], cost: Cost) -> list[str]:
-    """Look up follower counts for the owners of surviving posts (one profile-scraper run)."""
+    """Instagram only: look up follower counts (TikTok and YouTube already include them)."""
     warnings: list[str] = []
-    owners = dedupe([p["owner"] for p in sorted(posts, key=lambda x: -x["views"]) if p["owner"]])
+    todo = [p for p in posts if p["platform"] == "instagram" and p["followers"] is None]
+    owners = dedupe([p["owner"] for p in sorted(todo, key=lambda x: -x["views"]) if p["owner"]])
     owners = owners[: int(cfg["max_profile_lookups"])]
     if not owners:
         return warnings
@@ -387,14 +395,14 @@ def attach_followers(client, cfg: dict, posts: list[dict], cost: Cost) -> list[s
     try:
         run, items = apify_run(client, a["profile_actor"], {"usernames": owners},
                                "profiles", a["run_timeout_secs"])
-        cost.add("profiles", run, len(items), "profile")
+        cost.add("instagram profiles", run, len(items), "profile")
         followers = {}
         for it in items:
             u = str(it.get("username") or "").lower()
             f = it.get("followersCount")
             if u and isinstance(f, (int, float)) and f > 0:
                 followers[u] = int(f)
-        for p in posts:
+        for p in todo:
             f = followers.get(p["owner"])
             if f:
                 p["followers"] = f
@@ -406,18 +414,38 @@ def attach_followers(client, cfg: dict, posts: list[dict], cost: Cost) -> list[s
 
 # --------------------------------------------------------------------------- ranking + selection
 
+def engagement(p: dict):
+    """Share rate (shares / views). Without shares, like rate scaled by the typical send-to-like ratio."""
+    if p["shares"] and p["views"]:
+        return p["shares"] / p["views"]
+    if not p["likes_hidden"]:
+        return p["like_ratio"] * TYPICAL_SEND_TO_LIKE
+    return None
+
+
+def percentiles(values: dict) -> dict:
+    ordered = sorted(values, key=values.get)
+    n = len(ordered)
+    return {k: (i / (n - 1) if n > 1 else 1.0) for i, k in enumerate(ordered)}
+
+
 def make_rank(cfg: dict, cands: list[dict]):
-    """Share rate first when the scraper returns shares for most reels, else outlier score."""
-    with_shares = sum(1 for p in cands if p["shares"])
-    use_shares = cfg["rank_by"] == "shares" or (
-        cfg["rank_by"] == "auto" and cands and with_shares / len(cands) >= 0.6)
+    """Blend of outlier score and share rate, so a small account's breakout and a big account's
+    share-magnet both rank well. Posts missing one measure are ranked on the other."""
+    mode = cfg["rank_by"]
+    out_pct = percentiles({p["id"]: p["outlier"] for p in cands if p["outlier"] is not None})
+    eng_pct = percentiles({p["id"]: e for p in cands if (e := engagement(p)) is not None})
 
     def key(p: dict):
-        share_rate = (p["shares"] / p["views"]) if p["shares"] and p["views"] else 0.0
-        outlier = p["outlier"] if p["outlier"] is not None else -1.0
-        return (share_rate, outlier) if use_shares else (outlier, share_rate)
+        o, e = out_pct.get(p["id"]), eng_pct.get(p["id"])
+        if mode == "outlier":
+            return (o if o is not None else -1.0, e or 0.0)
+        if mode == "shares":
+            return (e if e is not None else -1.0, o or 0.0)
+        parts = [x for x in (o, e) if x is not None]
+        return (sum(parts) / len(parts) if parts else -1.0, 0.0)
 
-    return key, bool(use_shares), with_shares
+    return key, mode, sum(1 for p in cands if p["shares"])
 
 
 def reject_reason(p: dict, t: dict, cfg: dict, book: HookBook) -> str | None:
@@ -425,6 +453,16 @@ def reject_reason(p: dict, t: dict, cfg: dict, book: HookBook) -> str | None:
         return "no text on screen"
     if len(p["hook"].split()) > int(cfg["max_words"]):
         return "text too long"
+    rel = p.get("relevance")
+    if rel is None:                      # no Claude vision: keyword check; curated creators count as relevant
+        rel = keyword_relevance(f"{p['hook']} {p['caption']}")
+        if p["trusted"]:
+            rel = max(rel, 7)
+    p["fit"] = rel
+    if rel < int(cfg["min_relevance"]):
+        return "off-topic for your niche"
+    if p.get("promo"):
+        return "advert / call to action"
     if t["broll_only"] and p.get("layout") not in (None, "broll_text"):
         return "not b-roll"
     if book.clash(p["hook"]):
@@ -481,18 +519,26 @@ def build_embed(rank: int, p: dict, thumb_name: str | None) -> dict:
         {"name": "Outlier score", "value": outlier, "inline": True},
     ]
     if p["shares"]:
-        fields.append({"name": "Shares", "value": f"{human(p['shares'])} ({p['shares'] / p['views'] * 100:.2f}%)",
-                       "inline": True})
+        value = human(p["shares"])
+        if p["likes"]:
+            value += f" ({p['shares'] / p['likes'] * 100:.0f}% of likes)"
+        fields.append({"name": "Shares", "value": value, "inline": True})
+    if p["saves"]:
+        fields.append({"name": "Saves", "value": human(p["saves"]), "inline": True})
     if p["comments"] is not None:
         fields.append({"name": "Comments", "value": human(p["comments"]), "inline": True})
     fields.append({"name": "Length", "value": f"{p['duration']:.0f}s" if p["duration"] else "unknown",
                    "inline": True})
+    fit = p.get("relevance")
     footer = [x for x in (LAYOUT_LABELS.get(p.get("layout") or ""), p.get("category"),
+                          f"niche fit {fit}/10" if fit is not None else None,
                           f"hook from {p['hook_source']}") if x]
+    label = PLATFORM_LABELS.get(p["platform"], p["platform"])
     embed = {
         "title": f"#{rank} · {p['hook']}"[:256],
         "url": p["url"],
-        "description": f"@{p['owner'] or 'unknown'} · posted {age_text(p['ts'])}\n[Watch reel]({p['url']})",
+        "description": (f"{PLATFORM_ICONS.get(p['platform'], '')} {label} · @{p['owner'] or 'unknown'} · "
+                        f"posted {age_text(p['ts'])}\n[Watch it]({p['url']})"),
         "color": 0x5865F2,
         "fields": fields,
         "footer": {"text": " · ".join(footer)},
@@ -582,23 +628,28 @@ def fmt_range(start: datetime, end: datetime) -> str:
     return f"{start:%-d %b %Y} – {end:%-d %b %Y}"
 
 
-def build_header(now, tiers, chosen, scanned, n_candidates, use_shares, with_shares,
-                 reader, cfg, warnings) -> str:
+def build_header(now, tiers, chosen, by_platform, n_candidates, cfg, rank_mode, shares_known,
+                 reader, warnings) -> str:
     used = Counter(p["tier"] for p in chosen)
     widest = max((tiers[i]["days_back"] for i in used), default=tiers[0]["days_back"])
+    scanned = " · ".join(f"{PLATFORM_LABELS[k]} {v}" for k, v in by_platform.items())
     lines = ["**CONTENT IDEAS**", fmt_range(now - timedelta(days=widest), now),
-             f"Scanned {scanned} reels · {n_candidates} passed the basic filters"]
+             f"Scanned {sum(by_platform.values())} videos ({scanned}) · {n_candidates} passed the basic filters"]
     if chosen:
         lines.append(f"Where the {len(chosen)} came from (best filters first):")
         for idx in sorted(used):
             lines.append(f"• {used[idx]}× {tier_label(tiers[idx])}")
-    if use_shares:
-        lines.append("Ranked by share rate, then outlier score (views ÷ followers).")
+        plats = Counter(PLATFORM_LABELS[p["platform"]] for p in chosen)
+        lines.append("Platforms: " + " · ".join(f"{k} {v}" for k, v in plats.items()))
+    if rank_mode == "outlier":
+        lines.append("Ranked by outlier score (views ÷ followers).")
+    elif rank_mode == "shares":
+        lines.append("Ranked by share rate (shares ÷ views).")
     else:
-        lines.append("Ranked by outlier score (views ÷ followers)."
-                     + ("" if with_shares else " This scraper returned no share counts."))
+        lines.append("Ranked by a blend of outlier score (views ÷ followers) and share rate."
+                     + ("" if shares_known else " No share counts came back, so like rate stood in for them."))
     if not reader.key:
-        lines.append("ℹ️ Add ANTHROPIC_API_KEY to detect b-roll clips, tag topics and get fresh hooks.")
+        lines.append("ℹ️ Add ANTHROPIC_API_KEY for niche-relevance checks, b-roll detection and fresh hooks.")
     lines += [f"⚠️ {w}" for w in warnings]
     return "\n".join(lines)
 
@@ -620,17 +671,48 @@ def run() -> int:
     now = datetime.now(ZoneInfo(cfg["timezone"]))
     tiers = cfg["tiers"]
     env = envelope(tiers)
+    since = now - timedelta(days=env["days_back"])
     cost = Cost(cfg["apify"]["est_usd_per_1000"])
+    sent, history, creators = load_state()
 
-    posts, warnings = fetch_posts(client, cfg, cost, now - timedelta(days=env["days_back"]))
+    # Who to scrape: your accounts, the example creators, and creators that won in earlier weeks.
+    configured_ig = dedupe([clean_handle(x) for x in [*cfg["accounts"], *cfg["seed_accounts"]]])
+    auto_ig = auto_creators(creators, "instagram", set(configured_ig), int(cfg["auto_creators"]))
+    configured_tt = dedupe([clean_handle(x) for x in [*cfg["tiktok"]["accounts"], *cfg["tiktok"]["seed_accounts"]]])
+    auto_tt = auto_creators(creators, "tiktok", set(configured_tt), int(cfg["auto_creators"]))
+
+    cap = int(cfg["max_posts_total"])
+    tt_cap = int(cap * 0.4) if cfg["tiktok"].get("enabled") else 0
+    posts_by_id: dict[str, dict] = {}
+    warnings: list[str] = []
+
+    ig_posts, w = fetch_instagram(client, cfg, cost, since, configured_ig + auto_ig, cap - tt_cap)
+    warnings += w
+    tt_posts, w = fetch_tiktok(client, cfg, cost, configured_tt + auto_tt, tt_cap)
+    warnings += w
+    yt_posts, w, _units = fetch_youtube(cfg, since)
+    warnings += w
+
+    trusted = {"instagram": set(configured_ig + auto_ig), "tiktok": set(configured_tt + auto_tt), "youtube": set()}
+    for p in ig_posts + tt_posts + yt_posts:
+        p["trusted"] = p["owner"] in trusted[p["platform"]]
+        posts_by_id.setdefault(p["id"], p)
+    posts = list(posts_by_id.values())
+    by_platform = Counter(p["platform"] for p in posts)
+    log(f"Scraped {len(posts)} unique videos: {dict(by_platform)}")
+
     if not posts:
-        detail = "\n".join(f"• {w}" for w in warnings) or "• No error was raised; the scrapers just returned no reels."
+        detail = "\n".join(f"• {w}" for w in warnings) or "• No error was raised; the scrapers just returned nothing."
         discord_post(webhook, content=(
-            f"⚠️ **Content ideas bot:** Apify returned no posts.\n{detail}\n"
-            f"Check the hashtag/account names in config.json and the Apify run history."))
+            f"⚠️ **Content ideas bot:** no videos came back.\n{detail}\n"
+            f"Check the names in config.json and the Apify run history."))
         return 1
 
-    sent, history = load_state()
+    no_views = sum(1 for p in posts if p["views"] == 0)
+    if no_views == len(posts):
+        warnings.append("No view counts came back at all, so nothing can pass a views filter. "
+                        "An Apify actor may have changed its output.")
+
     sent_set = set(sent)
     candidates = prefilter(posts, tiers, now, sent_set)
     log(f"{len(candidates)} posts pass the loosest filters and haven't been sent")
@@ -650,10 +732,12 @@ def run() -> int:
 
     library = load_library()
     book = HookBook(library, history)
-    reader = CoverReader(cfg)
-    rank_key, use_shares, with_shares = make_rank(cfg, candidates)
-    chosen, rejected = select(candidates, tiers, cfg, reader, book, rank_key, now) if candidates else ([], Counter())
-    log(f"Cover reads used: {reader.used} ({reader.mode}); shares known for {with_shares}/{len(candidates)}")
+    reader = CoverReader(cfg, library)
+    rank_key, rank_mode, shares_known = make_rank(cfg, candidates)
+    chosen, rejected = (select(candidates, tiers, cfg, reader, book, rank_key, now)
+                        if candidates else ([], Counter()))
+    log(f"Cover reads used: {reader.used} ({reader.mode}); shares known for {shares_known}/{len(candidates)}")
+    log(f"Rejected after reading covers: {dict(rejected)}")
 
     # Fresh original hooks, written even when no reels qualified.
     fresh, fresh_note = [], ""
@@ -667,20 +751,21 @@ def run() -> int:
         except Exception as e:  # noqa: BLE001
             warnings.append(f"Hook writing failed: {type(e).__name__}: {str(e)[:200]}")
 
-    header = build_header(now, tiers, chosen, len(posts), len(candidates), use_shares,
-                          sum(1 for p in posts if p["shares"]), reader, cfg, warnings)
+    all_shares = sum(1 for p in posts if p["shares"])
+    header = build_header(now, tiers, chosen, by_platform, len(candidates), cfg, rank_mode, all_shares,
+                          reader, warnings)
+    reject_text = ", ".join(f"{k} ({v})" for k, v in rejected.items())
     if not chosen:
         discord_post(webhook, content=(
-            f"{header}\nNo new reels passed the filters, even the broadest.\n"
+            f"{header}\nNo new videos passed the filters, even the broadest.\n"
             f"Where they dropped out: {funnel(posts, env, now, sent_set)}\n"
-            + (f"Rejected after reading covers: {', '.join(f'{k} ({v})' for k, v in rejected.items())}\n"
-               if rejected else "")
+            + (f"Rejected after reading covers: {reject_text}\n" if reject_text else "")
             + "Add more hashtags or accounts in config.json (accounts of big creators work best)."))
     else:
         if len(chosen) < int(cfg["top_n"]):
-            header += f"\nOnly {len(chosen)} {'reel' if len(chosen) == 1 else 'reels'} passed all filters."
-            if rejected:
-                header += "\nRejected after reading covers: " + ", ".join(f"{k} ({v})" for k, v in rejected.items())
+            header += f"\nOnly {len(chosen)} {'video' if len(chosen) == 1 else 'videos'} passed all filters."
+            if reject_text:
+                header += f"\nRejected after reading covers: {reject_text}"
         discord_post(webhook, content=header)
 
         items = []
@@ -688,7 +773,7 @@ def run() -> int:
             thumb, name = p.get("thumb"), None
             if thumb:
                 ext = {"image/png": "png", "image/webp": "webp"}.get(sniff_mime(thumb), "jpg")
-                name = f"reel_{rank}.{ext}"
+                name = f"video_{rank}.{ext}"
             items.append({"embed": build_embed(rank, p, name),
                           "file": (name, thumb, sniff_mime(thumb)) if thumb else None})
         for chunk in chunk_items(items):
@@ -700,16 +785,20 @@ def run() -> int:
         discord_post(webhook, embeds=[emb])
         time.sleep(1)
 
+    for p in chosen:
+        if p["owner"]:
+            key = f"{p['platform']}:{p['owner']}"
+            creators[key] = creators.get(key, 0) + 1
     save_state(sent + [p["id"] for p in chosen],
                history + [p["hook"] for p in chosen] + [h["text"] for h in fresh],
-               int(cfg["history_keep"]))
-    log(f"Posted {len(chosen)} reels and {len(fresh)} fresh hooks; state saved to sent.json")
+               creators, int(cfg["history_keep"]))
+    log(f"Posted {len(chosen)} videos and {len(fresh)} fresh hooks; state saved to sent.json")
     return 0
 
 
 def main() -> int:
-    secrets = [os.getenv("APIFY_TOKEN", "").strip(), os.getenv("DISCORD_WEBHOOK", "").strip(),
-               os.getenv("ANTHROPIC_API_KEY", "").strip()]
+    secrets = [os.getenv(k, "").strip() for k in
+               ("APIFY_TOKEN", "DISCORD_WEBHOOK", "ANTHROPIC_API_KEY", "YOUTUBE_API_KEY")]
     try:
         return run()
     except Exception as e:  # noqa: BLE001
@@ -721,9 +810,12 @@ def main() -> int:
         webhook = os.getenv("DISCORD_WEBHOOK", "").strip()
         if webhook:
             try:
-                msg = str(e).replace(webhook, "***")[:400]
+                msg = str(e)
+                for s in secrets:
+                    if s:
+                        msg = msg.replace(s, "***")
                 discord_post(webhook, content=(
-                    f"⚠️ **Content ideas bot failed**\n`{type(e).__name__}`: {msg}\n```\n{tb[-1100:]}\n```"))
+                    f"⚠️ **Content ideas bot failed**\n`{type(e).__name__}`: {msg[:400]}\n```\n{tb[-1100:]}\n```"))
             except Exception as e2:  # noqa: BLE001
                 print(f"Could not post error to Discord: {e2}", file=sys.stderr)
         return 1
