@@ -1,8 +1,8 @@
-# Weekly Viral Reels → Discord
+# Weekly Viral Short-Form Videos → Discord
 
 A free GitHub Actions bot. Every Sunday at 09:00 UK time it:
 
-1. **Finds viral reels** with text on screen (motivation, business, relatable, funny, slightly controversial) and posts the top 10 to Discord with views, likes, shares (when available), outlier score and the hook.
+1. **Finds viral short videos** (Instagram Reels, TikTok and YouTube Shorts) with text on screen in the business, money, motivation and relatable niche, and posts the top 10 to Discord with views, likes, shares (when available), outlier score and the hook. Off-topic videos (dogs, dancing, ads) are dropped by a niche-relevance check.
 2. **Writes 10 fresh, original hooks** for 7-second b-roll clips in your style, using your own best hooks as the style guide. It never repeats your hooks, a hook it already sent, or a hook it just scraped.
 
 ## What you get in Discord
@@ -25,7 +25,7 @@ A free GitHub Actions bot. Every Sunday at 09:00 UK time it:
 
 ### 1. Files in your repo
 Put all of these at the top level, except the workflow:
-`main.py`, `hooks.py`, `hook_library.json`, `hook_prompt.md`, `config.json`, `requirements.txt`, `sent.json`, `README.md`
+`main.py`, `hooks.py`, **`sources.py`**, `hook_library.json`, `hook_prompt.md`, `config.json`, `requirements.txt`, `sent.json`, `README.md`
 and `.github/workflows/weekly.yml`.
 
 ### 2. Allow the workflow to commit
@@ -38,10 +38,20 @@ Repo → **Settings → Secrets and variables → Actions → New repository sec
 |---|---|
 | `APIFY_TOKEN` | Required. Apify Console → Settings → API & Integrations |
 | `DISCORD_WEBHOOK` | Required. Channel → Edit Channel → Integrations → Webhooks |
-| `ANTHROPIC_API_KEY` | Optional but needed for fresh hooks, b-roll detection and topic tags. console.anthropic.com → API Keys |
+| `ANTHROPIC_API_KEY` | Optional but needed for niche-relevance checks, fresh hooks, b-roll detection. console.anthropic.com → API Keys |
+| `YOUTUBE_API_KEY` | Optional, free. Adds YouTube Shorts. Google Cloud Console → new project → enable "YouTube Data API v3" → Credentials → Create API key |
 
 ### 4. Test
 **Actions → Weekly content ideas → Run workflow**.
+
+## Where videos come from
+
+- **Instagram** (Apify): your hashtags and accounts, plus a built-in list of creators from your example reels.
+- **TikTok** (Apify `clockworks/tiktok-scraper`): hashtags, search phrases and creators from `config.json` → `tiktok`. TikTok returns share counts, saves and comments.
+- **YouTube Shorts** (free YouTube API): searches in `youtube.queries`, keeps only videos of 60 seconds or less.
+- **Creator snowball:** creators whose videos made your top 10 are scraped automatically next week (`auto_creators`), so the bot gets better at finding your niche over time.
+- **Ranking:** a blend of outlier score (views ÷ followers) and share rate. When a platform gives no share count, like rate stands in.
+- **Calibration:** in your 17 example reels, sends ran from 6.7% to 47% of likes, median 14%. Shares in Discord show as "x% of likes" so you can compare against that.
 
 ## Teaching the bot your hooks
 
@@ -97,6 +107,8 @@ Each run logs the Apify cost and projects it to a month (x4.35). If it would exc
 
 - **Fewer than 10 reels:** the message shows where they dropped out, for example `212 scraped → 41 last 30 days → 12 100K+ views → 9 ≥3% likes`, and what was rejected after reading covers (no text on screen, not b-roll, repeat). Add more sources or loosen `tiers`.
 - **"Only 6 of 10 fresh hooks passed the repeat/brand checks":** the writer's drafts were rejected as repeats, too long or off-brand. Hooks repeat less as `hook_library.json` grows; running it again also helps.
-- **No Shares field:** the scraper did not return share counts for that reel.
+- **No Shares field:** the scraper did not return share counts for that reel (YouTube never does).
+- **Run fails in under a minute with only "exit code 1":** a bot file is missing from the repo. The workflow now has a check step that names the missing file.
+- **TikTok or YouTube missing:** the Discord message lists warnings. TikTok needs Apify credit; YouTube needs the `YOUTUBE_API_KEY` secret.
 - **Workflow can't push `sent.json`:** redo step 2.
 - GitHub may delay scheduled runs by a few minutes, and disables scheduled workflows in repos with 60 days of no activity. The weekly `sent.json` commit keeps it active.
