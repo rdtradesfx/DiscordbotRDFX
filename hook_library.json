@@ -59,8 +59,182 @@
     }
   ],
   "banned_terms": [
-    "pips", "pip", "fvg", "fair value gap", "prop firm", "prop firms", "broker", "brokers",
-    "order block", "liquidity sweep", "smart money", "signals", "guaranteed", "guarantee",
-    "get rich quick", "passive income"
+    "pips",
+    "pip",
+    "fvg",
+    "fair value gap",
+    "prop firm",
+    "prop firms",
+    "broker",
+    "brokers",
+    "order block",
+    "liquidity sweep",
+    "smart money",
+    "signals",
+    "guaranteed",
+    "guarantee",
+    "get rich quick",
+    "passive income"
+  ],
+  "viral_examples": [
+    {
+      "text": "A man doesn't want money to be happy. A man wants money to make the people he loves happy.",
+      "creator": "dmck_fit",
+      "platform": "instagram",
+      "likes": 57700,
+      "comments": 116,
+      "shares": 12500,
+      "reposts": 6038
+    },
+    {
+      "text": "Of course they hate you bro. You had the worst luck, less money, less connections and less help than them and still became better.",
+      "creator": "dariusbujo",
+      "platform": "instagram",
+      "likes": 45500,
+      "comments": 181,
+      "shares": 6511,
+      "reposts": 3139
+    },
+    {
+      "text": "\"When I was your age.\" no pops you didn't have to compete with 18yr millionaires with SVJ's, full arm sleeves, 6'7, sub 10% bf, and 100k followers on all platforms",
+      "creator": "kadinofficialll",
+      "platform": "instagram",
+      "likes": 16100,
+      "comments": 49,
+      "shares": 1667,
+      "reposts": 1179
+    },
+    {
+      "text": "I would face everyone knowing I will lose, just to prove that I bow to no one.",
+      "creator": "pierceskubbs",
+      "platform": "instagram",
+      "likes": 23400,
+      "comments": 119,
+      "shares": 3401,
+      "reposts": 3746
+    },
+    {
+      "text": "How it feels calling yourself the CEO when your company is genuinely just you, your boy, a laptop, and ChatGPT",
+      "creator": "cloud__ventures",
+      "platform": "instagram",
+      "likes": 15400,
+      "comments": 132,
+      "shares": 4005,
+      "reposts": 988
+    },
+    {
+      "text": "sorry guys the goat's back i wasn't locked in due to unforeseen circumstances but they have passed and alas i am once again locked in spread the word for me",
+      "creator": "fletchafade",
+      "platform": "instagram",
+      "likes": 9508,
+      "comments": 26,
+      "shares": 3500,
+      "reposts": 1094
+    },
+    {
+      "text": "When there are men my age making 100k months and bros talking about a girl not texting back",
+      "creator": "kadinofficialll",
+      "platform": "instagram",
+      "likes": 73600,
+      "comments": 514,
+      "shares": 29000,
+      "reposts": 6717
+    },
+    {
+      "text": "bigger idiots than us have done it btw",
+      "creator": "j4ckclow",
+      "platform": "instagram",
+      "likes": 10800,
+      "comments": 65,
+      "shares": 5109,
+      "reposts": 626
+    },
+    {
+      "text": "Yeah this money stuff is cool but what's even cooler is not having to wake up at a certain time, being able to do whatever i want, and not having to listen to anyone else",
+      "creator": "gardnerburke",
+      "platform": "instagram",
+      "likes": 470,
+      "comments": 9,
+      "shares": 36,
+      "reposts": 53
+    },
+    {
+      "text": "so blessed to have the \"why can't i\" mindset and not the \"they got lucky\" mindset",
+      "creator": "gardnerburke",
+      "platform": "instagram",
+      "likes": 2654,
+      "comments": 6,
+      "shares": 266,
+      "reposts": 234
+    },
+    {
+      "text": "I'm the type of friend that can make a few calls and anything is possible",
+      "creator": "dimitrytrades",
+      "platform": "instagram",
+      "likes": 3659,
+      "comments": 13,
+      "shares": 1373,
+      "reposts": 393
+    },
+    {
+      "text": "$10 million right now or restart life at 10 years old knowing everything you know now",
+      "creator": "adanxai",
+      "platform": "instagram",
+      "likes": 30300,
+      "comments": 305,
+      "shares": 2802,
+      "reposts": 292
+    },
+    {
+      "text": "sometime in your teenage years one of your friends will ask you if you want to try trading with them it is very important you accept this offer",
+      "creator": "trssxtrades",
+      "platform": "instagram",
+      "likes": 4511,
+      "comments": 30,
+      "shares": 1870,
+      "reposts": 262
+    },
+    {
+      "text": "Working hard because I don't want my kids to have another man as their inspiration",
+      "creator": "tylerdustymindset",
+      "platform": "instagram",
+      "likes": 2014,
+      "comments": 1,
+      "shares": 227,
+      "reposts": 186
+    },
+    {
+      "text": "In the end they'll judge you anyway. So do what you want.",
+      "creator": "marco.gierzinger",
+      "platform": "tiktok",
+      "likes": 1500000,
+      "comments": 3067,
+      "shares": 100000,
+      "saves": 159700
+    },
+    {
+      "text": "once I saw a random kid make 40k off of pressing buy and sell off candles i knew i had to change something.",
+      "creator": "koltonemond",
+      "platform": "instagram",
+      "likes": 50900,
+      "comments": 151,
+      "shares": 5421,
+      "reposts": 2591
+    },
+    {
+      "text": "It's cringe until you start making peoples salary in a month.",
+      "creator": "phystrades",
+      "platform": "instagram",
+      "likes": 56700,
+      "comments": 379,
+      "shares": 7246,
+      "reposts": 3689
+    },
+    {
+      "text": "If the waitress takes a bit longer to serve ya you ain't her only customer.",
+      "creator": "(your attached clip)",
+      "platform": "instagram",
+      "duration_secs": 6.8
+    }
   ]
 }
